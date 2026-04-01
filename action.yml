@@ -1,0 +1,66 @@
+name: "Sentinel Performance Budget"
+description: "Check web performance budgets in CI. Fails if CLS, TTI, errors, or request count exceed thresholds."
+branding:
+  icon: "activity"
+  color: "blue"
+
+inputs:
+  url:
+    description: "URL to test"
+    required: true
+  budget:
+    description: 'Budget rules, e.g. "CLS<0.1,TTI<3000,errors=0,requests<50"'
+    required: true
+  duration:
+    description: "Observation duration in seconds"
+    required: false
+    default: "10"
+  chrome-path:
+    description: "Path to Chrome/Chromium binary"
+    required: false
+    default: "google-chrome"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install Chrome
+      shell: bash
+      run: |
+        if ! command -v google-chrome &> /dev/null; then
+          echo "Installing Chrome..."
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq google-chrome-stable 2>/dev/null || {
+            wget -q -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+            sudo dpkg -i /tmp/chrome.deb || sudo apt-get install -f -y -qq
+            rm /tmp/chrome.deb
+          }
+        fi
+        echo "Chrome: $(google-chrome --version)"
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache Sentinel binary
+      uses: actions/cache@v4
+      id: cache-sentinel
+      with:
+        path: ~/.cargo/bin/sentinel
+        key: sentinel-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
+    - name: Install Sentinel
+      if: steps.cache-sentinel.outputs.cache-hit != 'true'
+      shell: bash
+      run: cargo install --git https://github.com/Ray0907/sentinel.git
+
+    - name: Run budget check
+      shell: bash
+      env:
+        SENTINEL_URL: ${{ inputs.url }}
+        SENTINEL_BUDGET: ${{ inputs.budget }}
+        SENTINEL_DURATION: ${{ inputs.duration }}
+        SENTINEL_CHROME: ${{ inputs.chrome-path }}
+      run: |
+        sentinel budget "$SENTINEL_URL" \
+          --chrome "$SENTINEL_CHROME" \
+          -b "$SENTINEL_BUDGET" \
+          -d "$SENTINEL_DURATION"
